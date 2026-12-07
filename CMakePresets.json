@@ -45,6 +45,55 @@
         "DHFT_ENABLE_LTO": "ON",
         "DHFT_WHOLE_PROGRAM_VTABLES": "ON"
       }
+    },
+    {
+      "name": "linux-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "/usr/bin/clang++-21",
+        "CMAKE_C_COMPILER": "/usr/bin/clang-21",
+        "CMAKE_CXX_FLAGS": "-stdlib=libc++",
+        "CMAKE_EXE_LINKER_FLAGS": "-stdlib=libc++ -fuse-ld=lld",
+        "CMAKE_SHARED_LINKER_FLAGS": "-stdlib=libc++ -fuse-ld=lld",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_AR": "/usr/bin/llvm-ar-21",
+        "CMAKE_RANLIB": "/usr/bin/llvm-ranlib-21"
+      }
+    },
+    {
+      "name": "linux-debug",
+      "inherits": "linux-base",
+      "displayName": "Linux Debug (-O0, ASan+UBSan) correctness",
+      "binaryDir": "${sourceDir}/build-linux-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "linux-relassert",
+      "inherits": "linux-base",
+      "displayName": "Linux RelAssert (-O2, checks on, no sanitizers) property runs",
+      "binaryDir": "${sourceDir}/build-linux-relassert",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "linux-release",
+      "inherits": "linux-base",
+      "displayName": "Linux Release (-O3, ThinLTO, devirtualized, gc-sections)",
+      "binaryDir": "${sourceDir}/build-linux-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DHFT_ENABLE_LTO": "ON",
+        "DHFT_WHOLE_PROGRAM_VTABLES": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -59,6 +108,18 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug"
+    },
+    {
+      "name": "linux-relassert",
+      "configurePreset": "linux-relassert"
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release"
     }
   ],
   "testPresets": [
@@ -79,6 +140,27 @@
     {
       "name": "release",
       "configurePreset": "release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-relassert",
+      "configurePreset": "linux-relassert",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release",
       "output": {
         "outputOnFailure": true
       }

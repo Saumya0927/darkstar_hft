@@ -1,9 +1,12 @@
+#include <dhft/bench/Clock.h>
 #include <dhft/bench/Harness.h>
 #include <dhft/bench/Samples.h>
 #include <dhft/testkit/Generate.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
+#include <thread>
 #include <vector>
 
 using namespace dhft;
@@ -76,10 +79,23 @@ TEST(Samples, CountsOverThreshold) {
   EXPECT_EQ(s.count_over_ns(1e9), 0u);
 }
 
+#if defined(__APPLE__)
 TEST(Samples, TicksConvertUsingTheHostTimebase) {
   EXPECT_NEAR(Samples::ticks_to_ns(3.0), 125.0, 1e-9);
   EXPECT_NEAR(Samples::ticks_to_ns(0.0), 0.0, 1e-9);
 }
+#else
+TEST(Samples, TicksConvertUsingTheHostTimebase) {
+  const auto c0 = std::chrono::steady_clock::now();
+  const std::uint64_t t0 = now_ticks();
+  std::this_thread::sleep_for(std::chrono::milliseconds{20});
+  const std::uint64_t t1 = now_ticks();
+  const auto c1 = std::chrono::steady_clock::now();
+  const double wall = std::chrono::duration<double, std::nano>(c1 - c0).count();
+  EXPECT_NEAR(Samples::ticks_to_ns(static_cast<double>(t1 - t0)), wall, wall * 0.01);
+  EXPECT_NEAR(Samples::ticks_to_ns(0.0), 0.0, 1e-9);
+}
+#endif
 
 TEST(ChecksumSink, IdenticalStreamsHashIdentically) {
   ChecksumSink a;

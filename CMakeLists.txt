@@ -77,7 +77,14 @@ elseif(DHFT_PGO STREQUAL "use")
 elseif(NOT DHFT_PGO STREQUAL "off")
   message(FATAL_ERROR "DHFT_PGO must be off, generate or use (got '${DHFT_PGO}')")
 endif()
-target_link_options(dhft_options INTERFACE $<$<CONFIG:Release>:-Wl,-dead_strip>)
+# ELF has no -dead_strip; per-function sections plus --gc-sections is the equivalent.
+if(APPLE)
+  target_link_options(dhft_options INTERFACE $<$<CONFIG:Release>:-Wl,-dead_strip>)
+else()
+  target_compile_options(dhft_options INTERFACE
+    $<$<CONFIG:Release>:-ffunction-sections;-fdata-sections>)
+  target_link_options(dhft_options INTERFACE $<$<CONFIG:Release>:-Wl,--gc-sections>)
+endif()
 
 # Debug builds run under AddressSanitizer + UndefinedBehaviorSanitizer.
 # These catch use-after-free, invalidated iterators, and integer UB the moment they happen.

@@ -1092,3 +1092,267 @@ change   +0.3%   U=39   p=0.505   not significant
 Two range checks per new order are invisible at this resolution.
 
 185/185 in three configs, goldens byte-identical, checksum dc015ae88f2b6dd0, zero leaks.
+
+---
+
+## Linux baseline: Xeon Platinum 8260 under KVM, next to the M1 (2026-12-07)
+
+First measurement off the Mac. Commit 67142b1 plus the Linux port in the working tree
+(`linux-*` presets, `bench/include/dhft/bench/Clock.h`); no engine code differs.
+
+```
+machine     Synteq VPS dst-1, Xeon Platinum 8260 (Cascade Lake), KVM guest, 8 cores, no SMT
+compiler    Ubuntu clang 21.1.8, libc++ 21 headers, libc++ 22.1.2 runtime, lld 21.1.8
+preset      linux-release: -O3, ThinLTO, whole-program devirtualization, --gc-sections
+clock       lfence; rdtsc; lfence. 0.4176 ns per tick (TSC 2394.37 MHz, calibrated at startup
+            against CLOCK_MONOTONIC_RAW). A timer pair costs 42 ticks, 17.5 ns, median.
+method      taskset -c 3 ./build-linux-release/apps/bench --reps 5, unprivileged, no isolated
+            cores. Eight invocations alternating with a byte-identical copy (md5 checked), so
+            the same sixteen runs give the baseline and the null control. Sample = the
+            invocation's batch median.
+```
+
+Core 3 was chosen by measurement, not by default: a two second rdtsc gap scan on every core
+found the same picture everywhere, about 2000 interruptions per second of about 5 us each
+(1% of time lost), so no core is quieter than another until cores are isolated. Where those
+interruptions come from is broken down under the tail section below.
+
+### Null control
+
+| metric | A median | B median | change | U | p |
+|---|---|---|---|---|---|
+| ns/event | 53.60 | 53.44 | -0.30% | 20 | 0.2345 |
+| p99 | 211.3 | 210.5 | -0.38% | 27 | 0.6454 |
+| p99.9 | 462.8 | 455.2 | -1.63% | 20 | 0.2345 |
+
+No effect, as it must be. Between-run range of the batch median is 53.28 to 53.94 ns (1.2%).
+Within-run spread (max minus min over the five repetitions) is 3.5 to 4.7%, wider than the
+M1's 0.2 to 3%.
+
+### Result next to the Mac
+
+Mac throughput is the "after" figure of the pre-feed entry above, the same commit. Mac tail
+figures are the M3 final ones; the pre-feed entry did not record a tail.
+
+| metric | Mac M1 | Linux 8260 (16 runs) | ratio |
+|---|---|---|---|
+| ns/event, batch median | 25.97 | **53.45** [53.28, 53.94] | 2.06x |
+| p99 | 83.3 | 210.9 [203.0, 226.4] | |
+| p99.9 | 125.0 | 456.5 [414.3, 484.5] | |
+| new p99 / p99.9 | 83.3 / 125.0 | 224.7 / 1488.1 | |
+| cancel p99 / p99.9 | 41.7 / 83.3 | 183.4 / 310.7 | |
+| modify p99 / p99.9 | 83.3 / 125.0 | 213.0 / 374.2 | |
+| worst | 4708 to 34167 | 10516 to 126215 | |
+| events over 1 us | 0 to 7 | 209 to 246 | |
+| events over 10 us | 0 to 3 | 2 to 26 | |
+| timer resolution | 41.667 ns | 0.418 ns | |
+| timer pair cost | about 41 ns | 17.5 ns | |
+
+Behaviour is identical: checksum `dc015ae88f2b6dd0` stable in all sixteen runs, book depth
+19338 to 151874 quantity and 100 to 103 levels, per-type sample counts 210277, 87451 and
+52272, exactly the M1's.
+
+### Hardware counters, timed loop only
+
+`bench` has no Linux PMU backend (its counters use macOS kperf), so the counters came from
+`perf stat` by difference. A scratch driver linked against the same release libraries calls
+`run_batch` N times (identical engine code: `process` is 328 instructions with zero indirect
+calls in both binaries, checksum identical). Running it for N = 1 and N = 11, on the full
+400000 event script and on a 50000 event script that is all warm-up, gives
+
+```
+per event = ((full, 11) - (full, 1) - (warm, 11) + (warm, 1)) / (10 x 350000)
+```
+
+which cancels generation, warm-up, engine construction and first-touch page faults and
+leaves only the timed loop, the region the M1's kperf counters covered. User-mode counts,
+pinned to core 3, five trials for the core events and three for the breakdown.
+
+| per event | Mac M1 (kperf) | Linux 8260 (perf) | change |
+|---|---|---|---|
+| cycles | 82.74 | **168.7** | 2.04x |
+| instructions | 245.58 | **246.8** | +0.5% |
+| IPC | 2.97 | **1.46** | half |
+| core clock | 3.21 GHz | **3.09 GHz** | -4% |
+| branches | not logged | 39.5 | |
+| branch misses | 1.7894 | **1.84** | +3% |
+| loads not served by L1 | 4.33 | 3.87 | different events, see below |
+| store misses | 0.81 | 0.38 | different events, see below |
+| implied ns/event | 25.8 | 54.6 | agrees with batch timing to 2% |
+
+Mac counters are the post-devirtualization entry, measured before the slot grew to 32 bytes;
+that change cost nothing detectable. Linux "loads not served by L1" is
+`mem_load_retired.l1_miss` (1.58) plus `mem_load_retired.fb_hit` (2.29); "store misses" is
+`l2_rqsts.all_rfo`. Neither is the same definition as the M1's `L1D_CACHE_MISS_LD/ST`, so
+compare them as orders of magnitude only. Also per event: 66.1 loads and 38.4 stores retired.
+
+Breakdown, Linux only:
+
+```
+cycles with no uop executed                  49.2
+  of which an L1D miss was outstanding       25.5
+  of which an L2 miss was outstanding        19.6
+  of which an L3 miss was outstanding         3.6
+loads served by L2 / L3 / DRAM               0.60 / 0.98 / 0.008 per event
+mispredict recovery cycles                   11.0
+dTLB walk cycles                              0.9
+```
+
+### Why the Xeon needs twice the cycles
+
+**Same work, same clock.** Instructions agree to 0.5% and branch misses to 3%, across two
+ISAs and two compilers. The core runs at 3.09 GHz (cycles over ref-cycles times the TSC
+rate), the all-core turbo, not the nominal 2.40 GHz. The whole 2.06x is IPC.
+
+**Width.** The M1 retires up to 8 instructions a cycle, Cascade Lake 4. The floor for 246.8
+instructions moves from 30.7 cycles to 61.7. That is 31 of the 86 extra cycles.
+
+**Memory.** Almost one load per event is served from L3. The first draft of this entry
+explained it with a working set of "about 2.6 MB", which was a sum of allocation sizes, not a
+measurement: it borrowed the 27600 live order figure from the T8 entry and counted 0.26 MB of
+ladder arrays of which a 200 tick band touches a few KB. Replaced by a trace of every data
+access in the timed window (valgrind lackey on a scratch driver running the same release
+engine code and reproducing the checksum, window bounded by marker stores, exact LRU stack
+distance per 64 byte line). The trace counts 66.10 loads per event; the hardware's
+`mem_inst_retired.all_loads` counts 66.1. Checked first on a synthetic pattern with a known
+answer (20000 lines cycled: 2.0 misses per access up to 1 MB, 0 from 1.5 MB, as it must be).
+
+| region | accesses/event | distinct lines touched in the window |
+|---|---|---|
+| engine heap (`pool_`, id map, ladders) | 18.85 | 37150 = **2.32 MB** |
+| the benchmark's input script, streamed | 4.31 | 218751 = 13.4 MB, each line once |
+| stack and the engine object's own fields | 81.95 | 16 lines |
+
+Footprint does not decide misses; reuse distance does. Engine misses per event for a fully
+associative LRU cache of each size, counting first touches as misses:
+
+| capacity | engine, with the input stream also in the cache (as in `bench`) | engine alone |
+|---|---|---|
+| 32 KB | 1.88 | 1.82 |
+| 512 KB | 1.37 | 1.25 |
+| 1 MB | 1.10 | 0.78 |
+| 1.5 MB | 0.79 | 0.20 |
+| 2 MB | 0.43 | 0.06 |
+| 4 MB | 0.09 | 0.05 |
+| 12 MB | 0.05 | 0.05 |
+
+The 0.05 floor is first touches: `pool_` and the map's value array growing into new lines,
+about 1.1 MB over the window, the same memory that produces the page faults below. The model
+is calibrated against the hardware at 1 MB: it predicts 0.955 engine load misses per event,
+and the counters measured 0.99 loads per event served from beyond L2. The streamed script
+(0.625 new lines per event) lines up with the 0.60 L2 hits per event, consistent with the L2
+streamer prefetching it, though that attribution is not proven.
+
+So the argument holds on measured reuse rather than on allocation sizes: at 1 MB the engine
+misses about once per event; it needs about 2 MB on its own and about 4 MB beside the input
+stream before only first touches remain. A 12 MB L2 like the M1's would leave only first
+touches, but the model is fully associative LRU and the M1 was not traced, so that last step
+is a prediction. Measured latency on this machine, by pointer chase on core 3:
+
+| region | latency | cycles at 3.09 GHz |
+|---|---|---|
+| up to 24 KB (L1) | 1.31 ns | 4 |
+| 48 to 256 KB (L2) | 4.6 ns | 14 |
+| 1.5 to 4 MB (L3) | 21.5 to 23.8 ns | 66 to 74 |
+| 32 MB and beyond (DRAM) | 106 to 118 ns | 330 to 365 |
+
+**The guest's reported L2 is false.** CPUID leaf 4 says 4096 KB of L2 per core and `lscpu`
+repeats it; the workspace handover recorded it. The latency at 2 to 4 MB is L3 latency, not
+L2's 14 cycles. The physical 8260 has 1 MB of L2 per core, and the counters agree: with a
+4 MB L2 the model above predicts 0.09 engine misses per event, against 0.98 L3 hits measured.
+Do not use the 4 MB figure in any explanation.
+
+**Branches.** Same miss count. The penalty is somewhat larger on this core (published figures
+put a Skylake class mispredict near 16 cycles, against the 14 assumed for the M1), and 11
+cycles per event are spent with allocation stalled in recovery alone.
+
+**Not the VM.** Page walks cost 0.9 cycles per event; nested paging is not a factor in the
+timed loop. Context switches during a whole `bench` run: 4. Migrations: 0.
+
+Budget, Linux:
+
+```
+cycles/event                                        168.7
+floor: 246.8 instructions at 4 per cycle             61.7
+no uop executed, mostly waiting on L2 and L3         49.2
+partial issue: dependency chains, recovery, rest     57.8
+```
+
+The M1 budget gave memory and dependency stalls at most a third of 82.7 cycles. Here cycles
+with nothing executing alone are 29% of 168.7, and most of those wait on a load that missed
+L2. The prefetch question deferred to rung 3 matters more on this machine than on the M1.
+
+### Why the tail is wider
+
+**The timer.** Linux p99 carries a 17.5 ns timer pair; the M1's carried about 41 ns and was
+quantised to 41.67 ns ticks, so 83.3 means two ticks. The fences also stop the next event's
+work from overlapping the current one, which the M1's unfenced counter read did not prevent.
+The per-event median is measurable here for the first time: **74.3 ns**, stable to the
+tenth across nine runs of the driver, which is the 53.5 ns batch figure plus the 17.5 ns pair
+plus 3.3 ns of lost overlap. Per-event figures remain upper bounds.
+
+**First-touch page faults, a harness effect.** Every `run_tail` builds a fresh engine.
+`pool_` and the id map's value array are reserved, not touched, so they grow into untouched
+4 KB pages inside `process()`, almost always on a new order. In one driver process the three
+repetitions took 282, 188 and 0 faults inside the timed loop, because glibc raises its mmap
+threshold after the first large free and then reuses heap memory. Events over 1 us followed
+the faults: about 340, 250 and 58. Confirmed on `bench` itself by making glibc keep freed
+memory (`GLIBC_TUNABLES=glibc.malloc.mmap_threshold=33554432:glibc.malloc.trim_threshold=4294967295`):
+
+| | default malloc | malloc keeps memory |
+|---|---|---|
+| events over 1 us | 240, 288 | 58, 63 |
+| new p99.9 | 1507.7, 1719.9 | 432.7, 446.0 |
+| p99.9 | 456.5 (baseline median) | 426.8, 422.7 |
+| ns/event | 53.45 | 53.10, 53.66 |
+
+Throughput does not move; the excess tail is the kernel zeroing pages, not engine work. The
+M1 uses 16 KB pages and a different allocator, which plausibly explains its 0 to 7, but that
+was never measured there. A production book builder would allocate and pre-fault once at
+startup. The harness does not, and this entry does not change it.
+
+**Interruptions, half of them from outside the guest.** `grep CONFIG_HZ=
+/boot/config-$(uname -r)` gives `CONFIG_HZ=1000`, and `nohz_full` is not on the command
+line, so a busy core takes a 1 kHz tick. The gap scan, repeated with the interrupt counters
+read before and after, shows twice that: in two seconds on core 3, 4023 gaps over 1 us
+against `LOC` (local timer interrupts) +2005, with rescheduling, call function, TLB and device
+interrupts at +0 to +2. The gaps come in pairs every millisecond, one 100 to 400 us after the
+other. Half are the guest's own tick; the other half move no guest counter, which fits the
+host's tick preempting the vCPU but cannot be proven from inside the guest. Median gap 5 us.
+A tail loop lasts about 28 ms, so about 56 events per run land on an interruption, about 28
+of them on the guest tick. That is the 58 left once faults are gone.
+
+**Worst case.** The gap scan saw maxima of 134 to 433 us per core in two seconds, which is
+the host preempting the guest. Nothing in the engine can be learned from `max_ns` on an
+unisolated core. The kernel has `NO_HZ_FULL` built in, so `isolcpus` and `nohz_full` are
+available for the before and after.
+
+### Whole-process `perf stat`, for the record
+
+`sudo perf stat -r 5` on `taskset -c 3 bench --reps 5`: 1.717e9 cycles, 2.194e9 instructions,
+IPC 1.28, core clock 3.09 GHz, 591 ms task clock, 10465 page faults, 4 context switches, 0
+migrations, run to run variation under 0.3%. IPC is lower than the timed loop's because the
+process also generates the script, sorts the tail samples, and runs six tail passes that
+serialise on `lfence` around every event. These totals do not compare with the M1's
+per-event counters; the differential above does.
+
+### A counter that read zero and said it was fine
+
+With four general-purpose events in one `perf stat` set (the guest exposes four, plus three
+fixed counters), `cycles:u` read exactly 0 while perf reported it scheduled 100% of the time.
+No warning. With three it counts. Before trusting any cycle figure, a `dec; jnz` loop of 10^9
+iterations was measured: 1.014e9 cycles, 2.002e9 instructions, 1.0004e9 branches, as it must
+be. Every set above keeps at most three general-purpose events beside `cycles`. A Linux
+backend for `Counters` must check for this, not just for multiplexing.
+
+### What this entry does not settle
+
+- The Mac figures could not be re-run in the same session; the comparison is between logged
+  M1 numbers and fresh Linux ones, not an A/B.
+- The scratch drivers (perf differential and access trace) are not in the repository. `bench`
+  itself still reports no counters on Linux.
+- The reuse model is fully associative LRU with no prefetching. Real caches are set
+  associative with their own replacement policies; the model matched the hardware at 1 MB but
+  was not checked at other sizes, because this machine has only one L2 size.
+- The source of the interruptions that move no guest counter is inferred, not observed.
+- No isolated cores. Tail numbers here describe an unisolated KVM guest.

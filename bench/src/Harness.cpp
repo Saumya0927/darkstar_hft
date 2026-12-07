@@ -1,16 +1,13 @@
 #include <dhft/bench/Harness.h>
 
 #include <dhft/MatchingEngine.h>
-
-#include <mach/mach_time.h>
+#include <dhft/bench/Clock.h>
 
 #include <limits>
 
 namespace dhft::bench {
 
 namespace {
-
-inline std::uint64_t now_ticks() noexcept { return mach_absolute_time(); }
 
 BookDepth measure_depth(const OrderBook& book) {
     constexpr std::size_t kAll = 1'000'000;

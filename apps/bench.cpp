@@ -2,7 +2,9 @@
 #include <dhft/bench/Harness.h>
 #include <dhft/testkit/Generate.h>
 
+#if defined(__APPLE__)
 #include <pthread/qos.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -110,7 +112,9 @@ double median(std::vector<double> v) {
 int main(int argc, char** argv) {
     const Options opt = parse(argc, argv);
 
+#if defined(__APPLE__)
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
 
     dhft::testkit::GenConfig cfg;
     cfg.seed = opt.seed;
@@ -228,7 +232,11 @@ int main(int argc, char** argv) {
                          *std::min_element(nsPerEvent.begin(), nsPerEvent.end())) /
                     median(nsPerEvent));
 
+#if defined(__APPLE__)
     std::printf("\ntail (per-event, includes ~41 ns timer overhead)\n");
+#else
+    std::printf("\ntail (per-event, includes one fenced rdtsc pair of overhead)\n");
+#endif
     std::printf("  p99        median %7.1f ns   min %7.1f   max %7.1f\n", median(p99),
                 *std::min_element(p99.begin(), p99.end()),
                 *std::max_element(p99.begin(), p99.end()));
